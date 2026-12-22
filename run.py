@@ -1,7 +1,6 @@
 """Entry point: python run.py  (needs YOUTUBE_API_KEY; Telegram, email and Anthropic keys are optional)."""
 import os
 import sys
-import traceback
 
 import yaml
 
@@ -45,9 +44,8 @@ def main(yt=None, now=None):
                      ("Email", lambda: notify.email(f"YouTube Viral Radar: {len(res['picked'])} opportunities", page))):
         try:
             print(f"{name}: {fn()}")
-        except Exception:
-            print(f"{name} failed (the report is still saved):")
-            traceback.print_exc()
+        except Exception as e:
+            print(f"{name} FAILED (the report is still saved): {e}")
     return res
 
 

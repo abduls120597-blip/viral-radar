@@ -168,5 +168,12 @@ def telegram_summary(res, ideas, cfg, report_url):
         lines.append(f"…and {len(picked) - 8} more in the full report")
     if report_url:
         lines += ["", f"📄 <a href='{report_url}'>Full report with ideas, hooks and structures</a>"]
-    text = "\n".join(lines)
-    return text[:4000]
+    # stay under Telegram's 4096-character limit without cutting a tag in half
+    out, size = [], 0
+    for ln in lines:
+        if size + len(ln) + 1 > 3900:
+            out.append("…")
+            break
+        out.append(ln)
+        size += len(ln) + 1
+    return "\n".join(out)

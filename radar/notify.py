@@ -2,16 +2,36 @@
 import json
 import os
 import smtplib
+import urllib.error
 import urllib.request
 import uuid
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
 
+class TelegramError(Exception):
+    pass
+
+
 def _post(url, data, headers):
     req = urllib.request.Request(url, data=data, headers=headers)
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.loads(r.read().decode())
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        body = e.read().decode(errors="ignore")
+        try:
+            desc = json.loads(body).get("description", body)
+        except ValueError:
+            desc = body
+        hint = ""
+        if e.code == 401:
+            hint = " -> the bot token is wrong or was revoked: update TELEGRAM_BOT_TOKEN"
+        elif "chat not found" in desc.lower():
+            hint = " -> wrong TELEGRAM_CHAT_ID, or you haven't pressed Start in your bot yet"
+        elif "blocked" in desc.lower():
+            hint = " -> you blocked the bot; unblock it in Telegram"
+        raise TelegramError(f"Telegram said {e.code}: {desc}{hint}") from None
 
 
 def telegram(text, html_report=None, filename="radar-report.html"):
@@ -20,9 +40,17 @@ def telegram(text, html_report=None, filename="radar-report.html"):
     if not (token and chat):
         return "skipped (no Telegram secrets)"
     base = f"https://api.telegram.org/bot{token}/"
-    _post(base + "sendMessage",
-          json.dumps({"chat_id": chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}).encode(),
-          {"Content-Type": "application/json"})
+    payload = {"chat_id": chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
+    try:
+        _post(base + "sendMessage", json.dumps(payload).encode(), {"Content-Type": "application/json"})
+    except TelegramError as e:
+        if "parse" not in str(e).lower():
+            raise
+        # formatting problem: send the same text without formatting
+        import re
+        payload.pop("parse_mode")
+        payload["text"] = re.sub(r"<[^>]+>", "", text).replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+        _post(base + "sendMessage", json.dumps(payload).encode(), {"Content-Type": "application/json"})
     if html_report:
         b = uuid.uuid4().hex
         parts = [f"--{b}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{chat}\r\n".encode(),
