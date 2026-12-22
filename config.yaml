@@ -1,0 +1,45 @@
+# YouTube Viral Radar - settings
+# Edit this file to change what gets searched. Every search costs 100 API units;
+# the free daily quota is 10,000 units, and the radar runs 4 times a day.
+# Keep the number of searches at or below 18 to stay safely inside the quota.
+
+channel_name: "GTA Rampage"
+timezone: "Asia/Dubai"
+scan_every_hours: 6
+
+# How far back each search looks for new uploads (hours)
+search_window_hours: 72
+
+# Searches. "group" is used by the dashboard filters: gta6 | gaming | general
+searches:
+  - { q: "GTA 6",                          group: gta6,    duration: short }
+  - { q: "GTA 6",                          group: gta6,    duration: medium }
+  - { q: "GTA 6 easter egg",               group: gta6,    duration: any }
+  - { q: "GTA 6 secret",                   group: gta6,    duration: any }
+  - { q: "GTA 6 hidden mechanic",          group: gta6,    duration: any }
+  - { q: "GTA 6 NPC funny",                group: gta6,    duration: any }
+  - { q: "GTA 6 vs GTA 5",                 group: gta6,    duration: any }
+  - { q: "GTA 6 rare car",                 group: gta6,    duration: any }
+  - { q: "GTA 6 rare outfit clothing",     group: gta6,    duration: any }
+  - { q: "GTA 6 challenge",                group: gta6,    duration: any }
+  - { q: "GTA 6 what happens if",          group: gta6,    duration: any }
+  - { q: "GTA 6 Lucia Jason",              group: gta6,    duration: any }
+  - { q: "gaming easter egg",              group: gaming,  duration: short }
+  - { q: "game physics comparison",        group: gaming,  duration: short }
+  - { q: "what happens if you game",       group: gaming,  duration: short }
+  - { q: "red dead redemption 2 secret",   group: gaming,  duration: any }
+
+# Free (1 unit) trending charts, also checked every scan
+trending_charts:
+  - { region: "US", category: 20, group: gaming }   # Gaming
+  - { region: "GB", category: 20, group: gaming }
+  - { region: "US", category: null, group: general } # all of YouTube (format ideas)
+
+# Videos are tracked for this many days after they are first found
+track_days: 10
+
+# How many opportunities each report contains
+report_size: 12
+
+# Never use more than this many API units in one scan
+max_units_per_scan: 2300

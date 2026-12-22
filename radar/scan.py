@@ -1,0 +1,231 @@
+"""One radar scan: collect -> measure -> score -> compare with history -> pick report items."""
+import json
+import re
+import statistics
+from datetime import datetime, timedelta, timezone
+
+from . import scoring, topics
+from .youtube import QuotaBudgetExceeded, parse_duration
+
+GTA6_RE = re.compile(r"\bgta\s?(6|vi)\b|grand theft auto\s?(6|vi)\b|\bleonida\b|\blucia\b", re.I)
+BASELINE_MAX_AGE_DAYS = 7
+BASELINES_PER_SCAN = 40
+
+
+def iso(dt):
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_iso(s):
+    return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def to_int(x):
+    try:
+        return int(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def run(con, yt, cfg, now=None, log=print):
+    now = now or datetime.now(timezone.utc)
+    cur = con.execute("INSERT INTO scans(started_at,status) VALUES(?,?)", (iso(now), "running"))
+    scan_id = cur.lastrowid
+    con.commit()
+    notes = []
+
+    # ---------- 1. collect candidates ----------
+    sources = {}      # video_id -> (group, source)
+    items = {}        # video_id -> API item
+    after = iso(now - timedelta(hours=cfg["search_window_hours"]))
+    try:
+        for ch in cfg.get("trending_charts", []):
+            for it in yt.trending(ch["region"], ch.get("category")):
+                items[it["id"]] = it
+                sources.setdefault(it["id"], (ch["group"], f"trending {ch['region']}"))
+        for s in cfg["searches"]:
+            try:
+                for vid in yt.search(s["q"], after, s.get("duration", "any")):
+                    sources.setdefault(vid, (s["group"], f"search: {s['q']}"))
+            except QuotaBudgetExceeded:
+                raise
+            except Exception as e:  # one bad search must not kill the scan
+                notes.append(f"search '{s['q']}' failed: {e}")
+                log(notes[-1])
+    except QuotaBudgetExceeded as e:
+        notes.append(f"stopped searching early: {e}")
+        log(notes[-1])
+
+    # videos we are still tracking from earlier scans
+    cutoff = iso(now - timedelta(days=cfg["track_days"]))
+    tracked = [r["id"] for r in con.execute("SELECT id FROM videos WHERE first_seen >= ?", (cutoff,))]
+    # plus anything that was reported recently (catches comebacks of older videos)
+    tracked += [r["video_id"] for r in con.execute("SELECT video_id FROM reported WHERE last_reported >= ?", (cutoff,))]
+    for vid in tracked:
+        sources.setdefault(vid, (None, None))
+
+    need = [v for v in sources if v not in items]
+    try:
+        for it in yt.videos(need):
+            items[it["id"]] = it
+    except QuotaBudgetExceeded as e:
+        notes.append(f"could not refresh every video: {e}")
+
+    # ---------- 2. channels ----------
+    ch_ids = {it["snippet"]["channelId"] for it in items.values()}
+    try:
+        for c in yt.channels(list(ch_ids)):
+            st = c.get("statistics", {})
+            subs = None if st.get("hiddenSubscriberCount") else to_int(st.get("subscriberCount"))
+            con.execute("""INSERT INTO channels(id,title,subscribers,uploads_playlist,updated_at) VALUES(?,?,?,?,?)
+                           ON CONFLICT(id) DO UPDATE SET title=excluded.title, subscribers=excluded.subscribers,
+                           uploads_playlist=excluded.uploads_playlist, updated_at=excluded.updated_at""",
+                        (c["id"], c["snippet"]["title"], subs,
+                         c.get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads"), iso(now)))
+    except QuotaBudgetExceeded as e:
+        notes.append(f"channel lookup cut short: {e}")
+    con.commit()
+
+    # ---------- 3. store videos, first-pass metrics ----------
+    rows = []
+    for vid, it in items.items():
+        sn, st, cd = it["snippet"], it.get("statistics", {}), it.get("contentDetails", {})
+        dur = parse_duration(cd.get("duration"))
+        grp, src = sources.get(vid, (None, None))
+        if GTA6_RE.search(sn.get("title", "") + " " + " ".join(sn.get("tags", [])[:10])):
+            grp = "gta6"
+        old = con.execute("SELECT grp, source, first_seen FROM videos WHERE id=?", (vid,)).fetchone()
+        grp = grp or (old["grp"] if old else None) or "general"
+        src = src or (old["source"] if old else "tracked")
+        con.execute("""INSERT INTO videos(id,title,channel_id,published_at,duration_s,is_short,grp,source,description,tags,first_seen,last_seen)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT(id) DO UPDATE SET title=excluded.title, last_seen=excluded.last_seen,
+                       grp=CASE WHEN excluded.grp='gta6' THEN 'gta6' ELSE videos.grp END""",
+                    (vid, sn.get("title"), sn["channelId"], sn["publishedAt"][:19] + "Z", dur,
+                     1 if dur is not None and dur <= 180 else 0, grp, src,
+                     (sn.get("description") or "")[:600], json.dumps(sn.get("tags", [])[:15]),
+                     iso(now), iso(now)))
+        ch = con.execute("SELECT * FROM channels WHERE id=?", (sn["channelId"],)).fetchone()
+        prev = con.execute("""SELECT s.*, sc.started_at FROM snapshots s JOIN scans sc ON sc.id=s.scan_id
+                              WHERE s.video_id=? AND s.scan_id<? ORDER BY s.scan_id DESC LIMIT 1""",
+                           (vid, scan_id)).fetchone()
+        age_h = (now - parse_iso(sn["publishedAt"][:19] + "Z")).total_seconds() / 3600
+        v = {"id": vid, "title": sn.get("title"), "channel_id": sn["channelId"],
+             "channel": ch["title"] if ch else sn.get("channelTitle"),
+             "views": to_int(st.get("viewCount")), "likes": to_int(st.get("likeCount")),
+             "comments": to_int(st.get("commentCount")), "age_h": age_h,
+             "subs": ch["subscribers"] if ch else None,
+             "median_views": ch["median_views"] if ch else None,
+             "uploads": ch["uploads_playlist"] if ch else None,
+             "baseline_at": ch["baseline_at"] if ch else None,
+             "duration_s": dur, "is_short": dur is not None and dur <= 180, "grp": grp,
+             "prev": dict(prev) if prev else None,
+             "hours_since_prev": ((now - parse_iso(prev["started_at"])).total_seconds() / 3600) if prev else None,
+             "published_at": sn["publishedAt"], "description": (sn.get("description") or "")[:600],
+             "tags": sn.get("tags", [])[:15]}
+        if v["views"] is None:
+            continue
+        m = scoring.metrics(v)
+        v["m"] = m
+        v["score"], _ = scoring.score(v, m)
+        rows.append(v)
+
+    # ---------- 4. channel baselines for the most promising videos ----------
+    rows.sort(key=lambda r: -r["score"])
+    done = 0
+    stale = iso(now - timedelta(days=BASELINE_MAX_AGE_DAYS))
+    for r in rows:
+        if done >= BASELINES_PER_SCAN:
+            break
+        if not r["uploads"] or (r["baseline_at"] and r["baseline_at"] >= stale):
+            continue
+        try:
+            ids = yt.recent_uploads(r["uploads"], 12)
+            vids = yt.videos(ids)
+        except QuotaBudgetExceeded as e:
+            notes.append(f"channel baselines cut short: {e}")
+            break
+        except Exception as e:
+            notes.append(f"baseline for {r['channel']} failed: {e}")
+            continue
+        views = []
+        for it in vids:
+            pub = parse_iso(it["snippet"]["publishedAt"][:19] + "Z")
+            if it["id"] != r["id"] and (now - pub).total_seconds() > 48 * 3600:
+                vc = to_int(it.get("statistics", {}).get("viewCount"))
+                if vc is not None:
+                    views.append(vc)
+        med = statistics.median(views) if len(views) >= 3 else None
+        con.execute("UPDATE channels SET median_views=?, baseline_n=?, baseline_at=? WHERE id=?",
+                    (med, len(views), iso(now), r["channel_id"]))
+        for o in rows:
+            if o["channel_id"] == r["channel_id"]:
+                o["median_views"], o["baseline_at"] = med, iso(now)
+        done += 1
+
+    # ---------- 5. final score, class, snapshot ----------
+    for r in rows:
+        m = scoring.metrics(r)
+        r["m"] = m
+        r["score"], r["parts"] = scoring.score(r, m)
+        r["cls"] = scoring.classify(r, m, r["score"])
+        r["reason"] = scoring.reason(r, m, r["cls"])
+        con.execute("""INSERT OR REPLACE INTO snapshots(video_id,scan_id,taken_at,views,likes,comments,score,class,reason,
+                       vph_lifetime,vph_recent,accel) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (r["id"], scan_id, iso(now), r["views"], r["likes"], r["comments"], r["score"], r["cls"],
+                     r["reason"], m["vph_lifetime"], m["vph_recent"], m["accel"]))
+    con.commit()
+
+    # ---------- 6. movement since last scan ----------
+    movement = {"accelerating": [], "slowing": [], "new_entries": [], "comebacks": []}
+    for r in rows:
+        a = r["m"]["accel"]
+        if r["age_h"] > 14 * 24 and a is not None and a >= 1.5 and (r["m"]["vph_recent"] or 0) >= 200:
+            movement["comebacks"].append(r)  # an older video suddenly picking up again
+            continue
+        if r["cls"] and a is not None and a >= 1.3:
+            movement["accelerating"].append(r)
+        elif r["prev"] and r["prev"].get("class") and a is not None and a < 0.7:
+            movement["slowing"].append(r)
+        elif r["cls"] and not r["prev"]:
+            movement["new_entries"].append(r)
+    for k in movement:
+        movement[k].sort(key=lambda r: -r["score"])
+
+    # ---------- 7. topics across channels (last 72h of everything seen) ----------
+    topic_rows = [{"title": r["title"], "channel_id": r["channel_id"], "score": r["score"], "age_h": r["age_h"]}
+                  for r in rows if r["age_h"] <= 24 * 7]
+    topic_list = topics.analyse(topic_rows)
+
+    # ---------- 8. choose what goes in the report ----------
+    picked = []
+    for r in sorted([r for r in rows if r["cls"]], key=lambda r: -r["score"]):
+        rep = con.execute("SELECT * FROM reported WHERE video_id=?", (r["id"],)).fetchone()
+        r["again"] = None
+        if rep:
+            vph = r["m"]["vph_recent"] or r["m"]["vph_lifetime"]
+            rank = {"EMERGING": 1, "RISING": 2, "BREAKING OUT": 3}
+            if rank[r["cls"]] > rank.get(rep["last_class"], 0):
+                r["again"] = f"upgraded from {rep['last_class']} to {r['cls']}"
+            elif rep["last_vph"] and vph >= 1.5 * rep["last_vph"]:
+                r["again"] = f"growth accelerated {vph / rep['last_vph']:.1f}x since it was last reported"
+            else:
+                continue
+        picked.append(r)
+        if len(picked) >= cfg["report_size"]:
+            break
+    # leave room for different groups: make sure GTA 6 isn't crowded out and vice versa
+    for r in picked:
+        vph = r["m"]["vph_recent"] or r["m"]["vph_lifetime"]
+        con.execute("""INSERT INTO reported(video_id,first_reported,last_reported,last_class,last_score,last_vph,times)
+                       VALUES(?,?,?,?,?,?,1) ON CONFLICT(video_id) DO UPDATE SET last_reported=excluded.last_reported,
+                       last_class=excluded.last_class,last_score=excluded.last_score,last_vph=excluded.last_vph,
+                       times=reported.times+1""",
+                    (r["id"], iso(now), iso(now), r["cls"], r["score"], vph))
+
+    status = "ok" if not notes else "ok with warnings"
+    con.execute("UPDATE scans SET finished_at=?, status=?, units_used=?, videos_checked=?, notes=? WHERE id=?",
+                (iso(datetime.now(timezone.utc)), status, yt.units, len(rows), json.dumps(notes), scan_id))
+    con.commit()
+    return {"scan_id": scan_id, "now": now, "rows": rows, "picked": picked, "movement": movement,
+            "topics": topic_list, "notes": notes, "units": yt.units}

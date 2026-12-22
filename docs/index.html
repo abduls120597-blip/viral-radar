@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Viral Radar Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root{--bg:#0d0f14;--card:#161a22;--line:#262b36;--muted:#9aa0ae;--txt:#e8e8ee;--acc:#7cb7ff}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt)}
+header{padding:16px 20px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+h1{font-size:20px;margin:0}.muted{color:var(--muted);font-size:13px}a{color:var(--acc)}
+.bar{display:flex;flex-wrap:wrap;gap:6px;padding:12px 20px}
+button{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:20px;padding:6px 12px;cursor:pointer;font-size:13px}
+button.on{background:#2b5fff;border-color:#2b5fff}
+main{padding:0 20px 30px;display:grid;grid-template-columns:1fr;gap:16px}
+@media(min-width:1100px){main{grid-template-columns:2fr 1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;overflow:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:6px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--muted);font-weight:600}td.t{white-space:normal;min-width:240px}tr.sel{background:#1f2633}tbody tr{cursor:pointer}
+.c{font-size:11px;font-weight:700;padding:2px 7px;border-radius:12px;color:#fff}
+.BREAKING{background:#ff4d4f}.RISING{background:#fa8c16}.EMERGING{background:#1677ff}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;padding:0 20px 8px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px}.stat b{font-size:20px;display:block}
+.topic{padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}.UNEXPLORED{color:#52c41a}.SPREADING{color:#fa8c16}.SATURATED{color:#ff4d4f}
+</style></head><body>
+<header><div><h1>📡 YouTube Viral Radar <span id="chan" class="muted"></span></h1>
+<div class="muted">Last scan: <span id="last"></span> · Next scan: <span id="next"></span> · <a id="rep" href="#">Latest report</a></div></div></header>
+<div class="stats" id="stats"></div>
+<div class="bar" id="filters"></div>
+<div class="bar" id="views"></div>
+<main>
+ <div class="panel"><table><thead id="th"></thead><tbody id="tb"></tbody></table></div>
+ <div style="display:flex;flex-direction:column;gap:16px">
+  <div class="panel"><b id="ctitle">Growth history</b><div class="muted" id="cwhy" style="margin:4px 0 8px"></div><canvas id="chart" height="200"></canvas></div>
+  <div class="panel"><b>Emerging topics</b><div id="topics"></div></div>
+ </div>
+</main>
+<script>
+let D, filter='all', view='trending', chart, selected=null;
+const fmt=n=>n==null?'n/a':Math.abs(n)>=1e6?(n/1e6).toFixed(1)+'M':Math.abs(n)>=1e3?(n/1e3).toFixed(1)+'K':Math.round(n);
+const pc=x=>x==null?'n/a':(x*100).toFixed(1)+'%';
+const local=s=>new Date(s).toLocaleString([], {timeZone:D.timezone, weekday:'short', hour:'2-digit', minute:'2-digit', day:'numeric', month:'short'});
+const age=h=>h<48?Math.round(h)+'h':Math.round(h/24)+'d';
+const FILTERS=[['all','All YouTube trends'],['short','Shorts'],['long','Long-form'],['gta6','GTA 6'],['gaming','Other gaming']];
+const VIEWS=[['trending','Currently trending'],['vph','Highest VPH'],['growth','Fastest growing'],['eng','Highest engagement'],['found','Previously discovered']];
+function pass(v){return filter=='all'||(filter=='short'&&v.short)||(filter=='long'&&!v.short)||(filter=='gta6'&&v.grp=='gta6')||(filter=='gaming'&&v.grp=='gaming')}
+function buttons(id,list,cur,set){document.getElementById(id).innerHTML=list.map(([k,l])=>`<button class="${k==cur?'on':''}" data-k="${k}">${l}</button>`).join('');
+ document.querySelectorAll('#'+id+' button').forEach(b=>b.onclick=()=>{set(b.dataset.k);render()})}
+function render(){
+ buttons('filters',FILTERS,filter,k=>filter=k); buttons('views',VIEWS,view,k=>view=k);
+ const th=document.getElementById('th'), tb=document.getElementById('tb');
+ if(view=='found'){
+  const rows=D.discovered.filter(v=>filter=='all'||(filter=='short'&&v.short)||(filter=='long'&&!v.short)||(filter=='gta6'&&v.grp=='gta6')||(filter=='gaming'&&v.grp=='gaming'));
+  th.innerHTML='<tr><th>Class</th><th>Video</th><th>Channel</th><th>First reported</th><th>Last</th><th>Times</th><th>Score</th></tr>';
+  tb.innerHTML=rows.map(v=>`<tr><td><span class="c ${(v.cls||'').split(' ')[0]}">${v.cls||''}</span></td><td class="t"><a href="https://youtu.be/${v.id}" target="_blank">${esc(v.title)}</a></td><td>${esc(v.channel||'')}</td><td>${local(v.first_reported)}</td><td>${local(v.last_reported)}</td><td>${v.times}</td><td>${Math.round(v.score)}</td></tr>`).join('')||'<tr><td>Nothing yet</td></tr>';
+  return}
+ let rows=D.videos.filter(pass);
+ const key={trending:v=>v.score,vph:v=>v.vph,growth:v=>v.accel??-1,eng:v=>v.engagement??-1}[view];
+ rows.sort((a,b)=>key(b)-key(a)); rows=rows.slice(0,100);
+ th.innerHTML='<tr><th>Score</th><th>Class</th><th>Video</th><th>Channel</th><th>Subs</th><th>Age</th><th>Views</th><th>VPH</th><th>Growth</th><th>Pace</th><th>Eng.</th><th>Type</th></tr>';
+ tb.innerHTML=rows.map(v=>`<tr data-id="${v.id}" class="${v.id==selected?'sel':''}"><td><b>${Math.round(v.score)}</b></td><td>${v.cls?`<span class="c ${v.cls.split(' ')[0]}">${v.cls}</span>`:''}</td>
+ <td class="t"><a href="https://youtu.be/${v.id}" target="_blank">${esc(v.title)}</a></td><td>${esc(v.channel||'')}</td><td>${fmt(v.subs)}</td><td>${age(v.age_h)}</td><td>${fmt(v.views)}</td><td>${fmt(v.vph)}</td>
+ <td>${v.growth==null?'new':'+'+fmt(v.growth)}</td><td>${v.accel==null?'–':v.accel.toFixed(1)+'x'}</td><td>${pc(v.engagement)}</td><td>${v.short?'Short':'Long'}</td></tr>`).join('')||'<tr><td>No videos for this filter</td></tr>';
+ tb.querySelectorAll('tr[data-id]').forEach(tr=>tr.onclick=e=>{if(e.target.tagName!='A'){selected=tr.dataset.id;draw();render()}});
+}
+function esc(s){return (s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function draw(){
+ const v=D.videos.find(x=>x.id==selected)||D.videos[0]; if(!v)return; selected=v.id;
+ document.getElementById('ctitle').textContent=v.title; document.getElementById('cwhy').textContent=v.reason;
+ const h=v.history; if(chart)chart.destroy();
+ chart=new Chart(document.getElementById('chart'),{type:'line',data:{labels:h.map(p=>local(p[0])),datasets:[
+  {label:'Views',data:h.map(p=>p[1]),borderColor:'#7cb7ff',yAxisID:'y',tension:.25},
+  {label:'Score',data:h.map(p=>p[2]),borderColor:'#fa8c16',yAxisID:'s',tension:.25}]},
+  options:{plugins:{legend:{labels:{color:'#ccc'}}},scales:{x:{ticks:{color:'#888',maxRotation:0,autoSkip:true}},y:{ticks:{color:'#888',callback:fmt}},s:{position:'right',min:0,max:100,ticks:{color:'#888'},grid:{display:false}}}}});
+}
+fetch('data.json?'+Date.now()).then(r=>r.json()).then(d=>{D=d;
+ document.getElementById('chan').textContent='· '+d.channel; document.getElementById('last').textContent=local(d.generated);
+ document.getElementById('next').textContent=local(d.next_scan); document.getElementById('rep').href=d.latest_report;
+ const c=k=>d.videos.filter(v=>v.cls==k).length;
+ document.getElementById('stats').innerHTML=[['Breaking out',c('BREAKING OUT')],['Rising',c('RISING')],['Emerging',c('EMERGING')],['Videos tracked',d.videos.length],['Scans run',d.scans.length]].map(([l,n])=>`<div class="stat"><b>${n}</b><span class="muted">${l}</span></div>`).join('');
+ document.getElementById('topics').innerHTML=d.topics.slice(0,15).map(t=>`<div class="topic"><b>${esc(t.topic)}</b> <span class="${t.status}">${t.status}</span><div class="muted">${esc(t.note)}</div></div>`).join('')||'<div class="muted">Needs a few scans</div>';
+ render(); draw()});
+</script></body></html>
