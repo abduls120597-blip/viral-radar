@@ -49,5 +49,19 @@ def main(yt=None, now=None):
     return res
 
 
+def telegram_test():
+    """Re-send the latest saved report to Telegram without scanning (uses no YouTube quota)."""
+    path = os.path.join(ROOT, "docs", "reports", "latest.html")
+    page = open(path, encoding="utf-8").read() if os.path.exists(path) else None
+    pages = os.environ.get("PAGES_URL", "").rstrip("/")
+    text = ("✅ <b>Viral Radar is connected.</b>\nReports will arrive at about 6am, 12 noon, 6pm and midnight (Dubai)."
+            + (f"\n\n📊 Dashboard: {pages}/" if pages else "")
+            + ("\n📄 The latest report is attached." if page else ""))
+    print("Telegram:", notify.telegram(text, page, "radar-latest.html"))
+
+
 if __name__ == "__main__":
-    main()
+    if os.environ.get("RADAR_MODE") == "telegram-test":
+        telegram_test()
+    else:
+        main()

@@ -2,6 +2,7 @@
 import json
 import os
 import smtplib
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -13,7 +14,17 @@ class TelegramError(Exception):
     pass
 
 
-def _post(url, data, headers):
+def _post(url, data, headers, tries=4):
+    for attempt in range(tries):
+        try:
+            return _post_once(url, data, headers)
+        except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+            if isinstance(e, urllib.error.HTTPError) or attempt == tries - 1:
+                raise TelegramError(f"could not reach Telegram: {e}") if not isinstance(e, urllib.error.HTTPError) else e
+            time.sleep(3 * (attempt + 1))
+
+
+def _post_once(url, data, headers):
     req = urllib.request.Request(url, data=data, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
@@ -52,13 +63,21 @@ def telegram(text, html_report=None, filename="radar-report.html"):
         payload["text"] = re.sub(r"<[^>]+>", "", text).replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
         _post(base + "sendMessage", json.dumps(payload).encode(), {"Content-Type": "application/json"})
     if html_report:
+        try:
+            _send_doc(base, chat, html_report, filename)
+        except Exception as e:
+            return f"message sent, but the report file failed: {e}"
+    return "sent"
+
+
+def _send_doc(base, chat, html_report, filename):
+    if True:
         b = uuid.uuid4().hex
         parts = [f"--{b}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{chat}\r\n".encode(),
                  f"--{b}\r\nContent-Disposition: form-data; name=\"document\"; filename=\"{filename}\"\r\n"
                  f"Content-Type: text/html\r\n\r\n".encode() + html_report.encode() + b"\r\n",
                  f"--{b}--\r\n".encode()]
         _post(base + "sendDocument", b"".join(parts), {"Content-Type": f"multipart/form-data; boundary={b}"})
-    return "sent"
 
 
 def email(subject, html_body):

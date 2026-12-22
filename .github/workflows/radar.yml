@@ -6,7 +6,13 @@ on:
     # so the report lands around 6am, 12 noon, 6pm and midnight.
     # (Starting 10 minutes early covers the scan time and GitHub's usual delays.)
     - cron: "50 1,7,13,19 * * *"
-  workflow_dispatch: {}   # adds a "Run workflow" button for a scan on demand
+  workflow_dispatch:      # adds a "Run workflow" button
+    inputs:
+      mode:
+        description: "scan = full scan (uses YouTube quota); telegram-test = just re-send the latest report"
+        type: choice
+        options: [scan, telegram-test]
+        default: scan
 
 permissions:
   contents: write
@@ -40,6 +46,7 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
           PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+          RADAR_MODE: ${{ github.event.inputs.mode || 'scan' }}
         run: python run.py
 
       - name: Save history and dashboard
