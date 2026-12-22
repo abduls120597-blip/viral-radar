@@ -146,7 +146,8 @@ def run(con, yt, cfg, now=None, log=print):
             notes.append(f"channel baselines cut short: {e}")
             break
         except Exception as e:
-            notes.append(f"baseline for {r['channel']} failed: {e}")
+            if "404" not in str(e):  # auto-generated "- Topic" channels have no uploads list; that's normal
+                notes.append(f"baseline for {r['channel']} failed: {str(e)[:120]}")
             continue
         views = []
         for it in vids:
