@@ -59,3 +59,6 @@ report_mix:          # filled in this order; unused slots go to GTA 6 first, the
 
 # Never use more than this many API units in one scan
 max_units_per_scan: 2300
+# YouTube's free daily quota is 10,000 units; keep a little spare
+daily_quota: 9500
+schedule_utc_hours: [1, 7, 13, 19]   # must match the cron line in .github/workflows/radar.yml

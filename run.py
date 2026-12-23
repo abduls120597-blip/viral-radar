@@ -10,6 +10,30 @@ from radar.youtube import YouTube
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
 
+def daily_budget(con, cfg, now=None):
+    """Share YouTube's daily quota (resets at midnight Pacific time) across the scans still due,
+    so an extra manual scan can never starve a scheduled one."""
+    from datetime import datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo
+    now = now or datetime.now(timezone.utc)
+    pac = now.astimezone(ZoneInfo("America/Los_Angeles"))
+    reset = pac.replace(hour=0, minute=0, second=0, microsecond=0)
+    start, end = reset.astimezone(timezone.utc), (reset + timedelta(days=1)).astimezone(timezone.utc)
+    used = con.execute("SELECT COALESCE(SUM(units_used),0) FROM scans WHERE started_at >= ?",
+                       (start.strftime("%Y-%m-%dT%H:%M:%SZ"),)).fetchone()[0]
+    limit = cfg.get("daily_quota", 9500)
+    # scheduled runs still to come before the reset (cron hours in UTC, plus GitHub's usual delay)
+    later = 0
+    for d in (0, 1):
+        for h in cfg.get("schedule_utc_hours", [1, 7, 13, 19]):
+            t = (now + timedelta(days=d)).replace(hour=h, minute=15, second=0, microsecond=0) + timedelta(minutes=40)
+            if now + timedelta(minutes=20) < t < end:
+                later += 1
+    share = int((limit - used) / (later + 1))
+    budget = max(0, min(cfg["max_units_per_scan"], share))
+    return budget, f"Quota: {used} of {limit} units used today, {later} scheduled scans still due, this scan may use {budget}"
+
+
 def main(yt=None, now=None):
     cfg = yaml.safe_load(open(os.path.join(ROOT, "config.yaml"), encoding="utf-8"))
     os.makedirs(os.path.join(ROOT, "data"), exist_ok=True)
@@ -19,7 +43,9 @@ def main(yt=None, now=None):
         key = os.environ.get("YOUTUBE_API_KEY", "").strip()
         if not key:
             sys.exit("YOUTUBE_API_KEY is not set. See SETUP.md, step 2.")
-        yt = YouTube(key, cfg["max_units_per_scan"], region=cfg.get("search_region", "US"))
+        budget, why = daily_budget(con, cfg)
+        print(why)
+        yt = YouTube(key, budget, region=cfg.get("search_region", "US"))
 
     res = scan.run(con, yt, cfg, now=now)
     print(f"Scan {res['scan_id']}: {len(res['rows'])} videos, {len(res['picked'])} picked, {res['units']} units")
