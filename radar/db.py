@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS channels (
   title TEXT,
   subscribers INTEGER,          -- NULL when the channel hides it
   uploads_playlist TEXT,
+  country TEXT,
   median_views REAL,            -- median views of its recent uploads (baseline)
   baseline_n INTEGER,
   baseline_at TEXT,
@@ -67,4 +68,7 @@ def connect(path):
     con = sqlite3.connect(path)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
+    cols = {r["name"] for r in con.execute("PRAGMA table_info(channels)")}
+    if "country" not in cols:  # upgrade older databases
+        con.execute("ALTER TABLE channels ADD COLUMN country TEXT")
     return con

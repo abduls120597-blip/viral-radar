@@ -17,8 +17,9 @@ class QuotaBudgetExceeded(Exception):
 
 
 class YouTube:
-    def __init__(self, api_key, max_units=2300, transport=None):
+    def __init__(self, api_key, max_units=2300, transport=None, region="US"):
         self.key = api_key
+        self.region = region
         self.max_units = max_units
         self.units = 0
         self.transport = transport or self._http
@@ -58,7 +59,7 @@ class YouTube:
         r = self.call("search", part="snippet", q=q, type="video", order=order,
                       publishedAfter=published_after, maxResults=max_results,
                       videoDuration=duration if duration != "any" else None,
-                      relevanceLanguage="en", safeSearch="none")
+                      relevanceLanguage="en", regionCode=self.region, safeSearch="none")
         return [i["id"]["videoId"] for i in r.get("items", []) if i.get("id", {}).get("videoId")]
 
     def trending(self, region, category=None, max_results=50):

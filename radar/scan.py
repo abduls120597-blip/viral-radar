@@ -4,7 +4,7 @@ import re
 import statistics
 from datetime import datetime, timedelta, timezone
 
-from . import scoring, topics
+from . import quality, scoring, topics
 from .youtube import QuotaBudgetExceeded, parse_duration
 
 GTA6_RE = re.compile(r"\bgta\s?(6|vi)\b|grand theft auto\s?(6|vi)\b|\bleonida\b|\blucia\b", re.I)
@@ -77,11 +77,13 @@ def run(con, yt, cfg, now=None, log=print):
         for c in yt.channels(list(ch_ids)):
             st = c.get("statistics", {})
             subs = None if st.get("hiddenSubscriberCount") else to_int(st.get("subscriberCount"))
-            con.execute("""INSERT INTO channels(id,title,subscribers,uploads_playlist,updated_at) VALUES(?,?,?,?,?)
+            con.execute("""INSERT INTO channels(id,title,subscribers,uploads_playlist,updated_at,country) VALUES(?,?,?,?,?,?)
                            ON CONFLICT(id) DO UPDATE SET title=excluded.title, subscribers=excluded.subscribers,
-                           uploads_playlist=excluded.uploads_playlist, updated_at=excluded.updated_at""",
+                           uploads_playlist=excluded.uploads_playlist, updated_at=excluded.updated_at,
+                           country=excluded.country""",
                         (c["id"], c["snippet"]["title"], subs,
-                         c.get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads"), iso(now)))
+                         c.get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads"), iso(now),
+                         c["snippet"].get("country")))
     except QuotaBudgetExceeded as e:
         notes.append(f"channel lookup cut short: {e}")
     con.commit()
@@ -122,9 +124,11 @@ def run(con, yt, cfg, now=None, log=print):
              "prev": dict(prev) if prev else None,
              "hours_since_prev": ((now - parse_iso(prev["started_at"])).total_seconds() / 3600) if prev else None,
              "published_at": sn["publishedAt"], "description": (sn.get("description") or "")[:600],
-             "tags": sn.get("tags", [])[:15]}
+             "tags": sn.get("tags", [])[:15],
+             "audio_lang": sn.get("defaultAudioLanguage"), "lang": sn.get("defaultLanguage")}
         if v["views"] is None:
             continue
+        v["excluded"] = quality.check(v, ch["country"] if ch else None, cfg)
         m = scoring.metrics(v)
         v["m"] = m
         v["score"], _ = scoring.score(v, m)
@@ -137,7 +141,7 @@ def run(con, yt, cfg, now=None, log=print):
     for r in rows:
         if done >= BASELINES_PER_SCAN:
             break
-        if not r["uploads"] or (r["baseline_at"] and r["baseline_at"] >= stale):
+        if r["excluded"] or not r["uploads"] or (r["baseline_at"] and r["baseline_at"] >= stale):
             continue
         try:
             ids = yt.recent_uploads(r["uploads"], 12)
@@ -169,8 +173,8 @@ def run(con, yt, cfg, now=None, log=print):
         m = scoring.metrics(r)
         r["m"] = m
         r["score"], r["parts"] = scoring.score(r, m)
-        r["cls"] = scoring.classify(r, m, r["score"])
-        r["reason"] = scoring.reason(r, m, r["cls"])
+        r["cls"] = None if r["excluded"] else scoring.classify(r, m, r["score"])
+        r["reason"] = ("Left out: " + r["excluded"]) if r["excluded"] else scoring.reason(r, m, r["cls"])
         con.execute("""INSERT OR REPLACE INTO snapshots(video_id,scan_id,taken_at,views,likes,comments,score,class,reason,
                        vph_lifetime,vph_recent,accel) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (r["id"], scan_id, iso(now), r["views"], r["likes"], r["comments"], r["score"], r["cls"],
@@ -180,6 +184,8 @@ def run(con, yt, cfg, now=None, log=print):
     # ---------- 6. movement since last scan ----------
     movement = {"accelerating": [], "slowing": [], "new_entries": [], "comebacks": []}
     for r in rows:
+        if r["excluded"]:
+            continue
         a = r["m"]["accel"]
         if r["age_h"] > 14 * 24 and a is not None and a >= 1.5 and (r["m"]["vph_recent"] or 0) >= 200:
             movement["comebacks"].append(r)  # an older video suddenly picking up again
@@ -195,7 +201,7 @@ def run(con, yt, cfg, now=None, log=print):
 
     # ---------- 7. topics across channels (last 72h of everything seen) ----------
     topic_rows = [{"title": r["title"], "channel_id": r["channel_id"], "score": r["score"], "age_h": r["age_h"]}
-                  for r in rows if r["age_h"] <= 24 * 7]
+                  for r in rows if r["age_h"] <= 24 * 7 and not r["excluded"]]
     topic_list = topics.analyse(topic_rows)
 
     # ---------- 8. choose what goes in the report ----------
@@ -204,14 +210,7 @@ def run(con, yt, cfg, now=None, log=print):
         rep = con.execute("SELECT * FROM reported WHERE video_id=?", (r["id"],)).fetchone()
         r["again"] = None
         if rep:
-            vph = r["m"]["vph_recent"] or r["m"]["vph_lifetime"]
-            rank = {"EMERGING": 1, "RISING": 2, "BREAKING OUT": 3}
-            if rank[r["cls"]] > rank.get(rep["last_class"], 0):
-                r["again"] = f"upgraded from {rep['last_class']} to {r['cls']}"
-            elif rep["last_vph"] and vph >= 1.5 * rep["last_vph"]:
-                r["again"] = f"growth accelerated {vph / rep['last_vph']:.1f}x since it was last reported"
-            else:
-                continue
+            continue  # never send the same video twice; it stays on the dashboard
         picked.append(r)
         if len(picked) >= cfg["report_size"]:
             break
@@ -224,9 +223,16 @@ def run(con, yt, cfg, now=None, log=print):
                        times=reported.times+1""",
                     (r["id"], iso(now), iso(now), r["cls"], r["score"], vph))
 
+    excluded = [r for r in rows if r["excluded"]]
+    from collections import Counter
+    why = Counter(r["excluded"].split(" for ")[0] if r["excluded"].startswith("only") else
+                  ("channel based outside the US" if r["excluded"].startswith("channel based") else
+                   ("non-English language" if r["excluded"].startswith("language") else r["excluded"]))
+                  for r in excluded)
+    filtered = {"total": len(excluded), "reasons": why.most_common(6)}
     status = "ok" if not notes else "ok with warnings"
     con.execute("UPDATE scans SET finished_at=?, status=?, units_used=?, videos_checked=?, notes=? WHERE id=?",
                 (iso(datetime.now(timezone.utc)), status, yt.units, len(rows), json.dumps(notes), scan_id))
     con.commit()
     return {"scan_id": scan_id, "now": now, "rows": rows, "picked": picked, "movement": movement,
-            "topics": topic_list, "notes": notes, "units": yt.units}
+            "topics": topic_list, "notes": notes, "units": yt.units, "filtered": filtered}

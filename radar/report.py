@@ -70,6 +70,10 @@ def build(res, ideas, cfg, pages_url=None):
          "<h1>📡 YOUTUBE VIRAL RADAR</h1>",
          f"<div class='meta'>Scan date and time: {fmt_time(now, tz)}<br>Next scheduled scan: {fmt_time(nxt, tz)}<br>"
          f"Videos checked: {len(res['rows'])} · API units used: {res['units']}</div>"]
+    f = res.get("filtered") or {}
+    if f.get("total"):
+        why = ", ".join(f"{k} ({n})" for k, n in f["reasons"])
+        h.append(f"<div class='meta' style='margin-top:6px'>🧹 Filtered out {f['total']} videos: {E(why)}</div>")
     if res["notes"]:
         h.append("<div class='card small'>⚠️ " + "<br>".join(E(n) for n in res["notes"]) + "</div>")
 

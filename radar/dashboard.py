@@ -6,7 +6,7 @@ from datetime import timedelta
 def export(con, res, cfg, path):
     scan_id = res["scan_id"]
     rows = sorted(res["rows"], key=lambda r: -r["score"])
-    keep = [r for r in rows if r["cls"] or r["score"] >= 35][:300]
+    keep = [r for r in rows if not r.get("excluded") and (r["cls"] or r["score"] >= 35)][:300]
     ids = [r["id"] for r in keep]
     hist = {}
     if ids:

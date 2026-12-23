@@ -19,7 +19,7 @@ def main(yt=None, now=None):
         key = os.environ.get("YOUTUBE_API_KEY", "").strip()
         if not key:
             sys.exit("YOUTUBE_API_KEY is not set. See SETUP.md, step 2.")
-        yt = YouTube(key, cfg["max_units_per_scan"])
+        yt = YouTube(key, cfg["max_units_per_scan"], region=cfg.get("search_region", "US"))
 
     res = scan.run(con, yt, cfg, now=now)
     print(f"Scan {res['scan_id']}: {len(res['rows'])} videos, {len(res['picked'])} picked, {res['units']} units")

@@ -31,9 +31,21 @@ searches:
 
 # Free (1 unit) trending charts, also checked every scan
 trending_charts:
-  - { region: "US", category: 20, group: gaming }   # Gaming
-  - { region: "GB", category: 20, group: gaming }
-  - { region: "US", category: null, group: general } # all of YouTube (format ideas)
+  - { region: "US", category: 20, group: gaming }   # US Gaming chart
+  - { region: "US", category: 24, group: general }  # US Entertainment chart (format ideas)
+
+# ---- Where videos come from ----
+search_region: "US"            # searches prefer videos popular in this country
+allowed_countries: ["US"]      # only report channels that list one of these countries
+allow_unknown_country: false   # true = also allow channels that haven't set a country (more results)
+
+# ---- Quality filter: keeps out bought views, spam and off-topic edits ----
+quality:
+  min_views_to_check: 30000    # checks below apply to videos with at least this many views
+  min_like_ratio: 0.008        # under 0.8% likes for the views = likely bought views
+  min_comment_ratio: 0.00005   # 200K+ views with almost no comments = suspicious
+  max_hashtags: 6              # titles with this many hashtags are treated as spam
+  skip_edits: true             # skip "GTA 6 edit", "status" and "sigma" style videos
 
 # Videos are tracked for this many days after they are first found
 track_days: 10

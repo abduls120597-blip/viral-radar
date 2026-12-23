@@ -80,7 +80,7 @@ class World:
             out = []
             for c in p["id"].split(","):
                 subs = next((d["subs"] for d in self.v.values() if d["ch"] == c), 1000)
-                out.append({"id": c, "snippet": {"title": "Chan " + c},
+                out.append({"id": c, "snippet": {"title": "Chan " + c, "country": "IN" if c == "UC015" else "US"},
                             "statistics": {"subscriberCount": str(subs), "hiddenSubscriberCount": c == "UC006"},
                             "contentDetails": {"relatedPlaylists": {"uploads": "UU" + c}}})
             return {"items": out}
@@ -124,9 +124,10 @@ def main():
     assert results[0]["picked"], "first scan should report something"
     ids0 = {r["id"] for r in results[0]["picked"]}
     repeats = [r for r in results[1]["picked"] if r["id"] in ids0]
-    assert all(r.get("again") for r in repeats), "repeats must carry a reason"
+    assert not repeats, "a video was reported twice"
+    assert not any(r["channel_id"] == "UC015" for x in results for r in x["picked"]), "non-US channel got through"
     assert any(r["id"] == "oldCOMEBACK1" for r in results[2]["movement"]["comebacks"] + results[1]["movement"]["comebacks"]), "comeback missed"
-    print(f"OK: {n} snapshots, no duplicates, repeats only with a reason ({len(repeats)}), output in {work}")
+    print(f"OK: {n} snapshots, no duplicates, no repeats, US filter works; filtered: {results[-1]['filtered']}")
     return work
 
 
