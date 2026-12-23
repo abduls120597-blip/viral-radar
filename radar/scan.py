@@ -111,9 +111,10 @@ def run(con, yt, cfg, now=None, log=print):
                      (sn.get("description") or "")[:600], json.dumps(sn.get("tags", [])[:15]),
                      iso(now), iso(now)))
         ch = con.execute("SELECT * FROM channels WHERE id=?", (sn["channelId"],)).fetchone()
+        # compare with the last snapshot at least 2 hours old, so back-to-back test scans don't give noisy growth
         prev = con.execute("""SELECT s.*, sc.started_at FROM snapshots s JOIN scans sc ON sc.id=s.scan_id
-                              WHERE s.video_id=? AND s.scan_id<? ORDER BY s.scan_id DESC LIMIT 1""",
-                           (vid, scan_id)).fetchone()
+                              WHERE s.video_id=? AND s.scan_id<? AND sc.started_at<=? ORDER BY s.scan_id DESC LIMIT 1""",
+                           (vid, scan_id, iso(now - timedelta(hours=2)))).fetchone()
         age_h = (now - parse_iso(sn["publishedAt"][:19] + "Z")).total_seconds() / 3600
         v = {"id": vid, "title": sn.get("title"), "channel_id": sn["channelId"],
              "channel": ch["title"] if ch else sn.get("channelTitle"),
@@ -220,7 +221,8 @@ def run(con, yt, cfg, now=None, log=print):
     for grp, n in mix.items():
         picked += [r for r in fresh if r["grp"] == grp][:n]
     order = list(mix)
-    rest = sorted([r for r in fresh if r not in picked],
+    # empty slots are topped up with gaming only; non-gaming never goes past its share
+    rest = sorted([r for r in fresh if r not in picked and r["grp"] in ("gta6", "gaming")],
                   key=lambda r: (order.index(r["grp"]) if r["grp"] in order else 9, -r["score"]))
     picked += rest[:max(0, cfg["report_size"] - len(picked))]
     rank = {g: i for i, g in enumerate(order)}
