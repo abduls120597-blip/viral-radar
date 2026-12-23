@@ -50,8 +50,12 @@ quality:
 # Videos are tracked for this many days after they are first found
 track_days: 10
 
-# How many opportunities each report contains
+# How many opportunities each report contains, and how they're shared out
 report_size: 12
+report_mix:          # filled in this order; unused slots go to GTA 6 first, then other gaming
+  gta6: 8
+  gaming: 3
+  general: 1         # one non-gaming viral format per report, for ideas
 
 # Never use more than this many API units in one scan
 max_units_per_scan: 2300

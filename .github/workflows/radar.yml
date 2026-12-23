@@ -2,10 +2,10 @@ name: Viral Radar scan
 
 on:
   schedule:
-    # Times are UTC. These start at 05:50, 11:50, 17:50 and 23:50 Dubai time,
-    # so the report lands around 6am, 12 noon, 6pm and midnight.
-    # (Starting 10 minutes early covers the scan time and GitHub's usual delays.)
-    - cron: "50 1,7,13,19 * * *"
+    # Times are UTC: 05:15, 11:15, 17:15 and 23:15 Dubai time on paper.
+    # GitHub has been starting these runs about 40 minutes late, so reports land around
+    # 6am, 12 noon, 6pm and midnight.
+    - cron: "15 1,7,13,19 * * *"
   workflow_dispatch:      # adds a "Run workflow" button
     inputs:
       mode:

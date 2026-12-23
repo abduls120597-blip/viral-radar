@@ -8,6 +8,7 @@ import re
 # scripts that mean the title isn't English (Devanagari, Bengali, Gurmukhi, Gujarati, Tamil, Telugu,
 # Kannada, Malayalam, Sinhala, Thai, Arabic, Urdu/Persian, Cyrillic, CJK, Hangul)
 NON_LATIN = re.compile(r"[\u0900-\u0DFF\u0E00-\u0E7F\u0600-\u06FF\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]")
+ADULT = re.compile(r"\b(topless|nude|naked|nsfw|onlyfans|thirst ?trap|bikini glitch)\b", re.I)
 SPAM_WORDS = re.compile(r"\b(edit|status|whatsapp|attitude|sigma|trending)\b", re.I)
 
 
@@ -38,6 +39,10 @@ def check(v, channel_country, cfg):
         return f"only {v['likes'] / views * 100:.2f}% likes for {views:,} views"
     if views >= 200000 and (v["comments"] or 0) / views < q.get("min_comment_ratio", 0.00005):
         return "almost no comments for its views"
+
+    # --- not usable for the channel ---
+    if ADULT.search(title):
+        return "adult clickbait"
 
     # --- spam-style titles ---
     if title.count("#") >= q.get("max_hashtags", 6):

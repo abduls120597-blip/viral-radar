@@ -205,15 +205,23 @@ def run(con, yt, cfg, now=None, log=print):
     topic_list = topics.analyse(topic_rows)
 
     # ---------- 8. choose what goes in the report ----------
-    picked = []
+    fresh = []
     for r in sorted([r for r in rows if r["cls"]], key=lambda r: -r["score"]):
-        rep = con.execute("SELECT * FROM reported WHERE video_id=?", (r["id"],)).fetchone()
         r["again"] = None
-        if rep:
+        if con.execute("SELECT 1 FROM reported WHERE video_id=?", (r["id"],)).fetchone():
             continue  # never send the same video twice; it stays on the dashboard
-        picked.append(r)
-        if len(picked) >= cfg["report_size"]:
-            break
+        fresh.append(r)
+    # fill each group's share first (GTA 6 gets most slots), then top up with whatever scores best
+    mix = cfg.get("report_mix", {"gta6": 8, "gaming": 3, "general": 1})
+    picked = []
+    for grp, n in mix.items():
+        picked += [r for r in fresh if r["grp"] == grp][:n]
+    order = list(mix)
+    rest = sorted([r for r in fresh if r not in picked],
+                  key=lambda r: (order.index(r["grp"]) if r["grp"] in order else 9, -r["score"]))
+    picked += rest[:max(0, cfg["report_size"] - len(picked))]
+    rank = {g: i for i, g in enumerate(order)}
+    picked.sort(key=lambda r: (rank.get(r["grp"], 9), -r["score"]))
     # leave room for different groups: make sure GTA 6 isn't crowded out and vice versa
     for r in picked:
         vph = r["m"]["vph_recent"] or r["m"]["vph_lifetime"]
