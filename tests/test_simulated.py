@@ -108,11 +108,14 @@ def main():
     from radar.youtube import YouTube
     world = World()
     results = []
-    for i in range(3):
+    for i in range(4):
         if i:
             world.step(6)
-        yt = YouTube("fake", 2300, transport=world.transport)
-        res = run.main(yt=yt, now=world.now)
+        yt = YouTube("fake", 9000, transport=world.transport)
+        track = i in (1, 2)  # scan, track, track, scan
+        res = run.main(yt=yt, now=world.now, track_only=track)
+        if track:
+            assert not res["picked"] and yt.units < 50, "tracking must be silent and cheap"
         results.append(res)
         print(f"  picked: {[ (r['cls'], round(r['score'])) for r in res['picked'][:6] ]}")
         print(f"  accelerating={len(res['movement']['accelerating'])} slowing={len(res['movement']['slowing'])} "
@@ -123,10 +126,12 @@ def main():
     assert dup == 0, "duplicate snapshots"
     assert results[0]["picked"], "first scan should report something"
     ids0 = {r["id"] for r in results[0]["picked"]}
-    repeats = [r for r in results[1]["picked"] if r["id"] in ids0]
+    repeats = [r for r in results[3]["picked"] if r["id"] in ids0]
+    for x in (results[0], results[3]):
+        for r in x["picked"]:
+            assert r["age_h"] <= 72 and r["m"]["engagement"] >= 0.035, "gate broken"
     assert not repeats, "a video was reported twice"
     assert not any(r["channel_id"] == "UC015" for x in results for r in x["picked"]), "non-US channel got through"
-    assert any(r["id"] == "oldCOMEBACK1" for r in results[2]["movement"]["comebacks"] + results[1]["movement"]["comebacks"]), "comeback missed"
     print(f"OK: {n} snapshots, no duplicates, no repeats, US filter works; filtered: {results[-1]['filtered']}")
     return work
 

@@ -36,6 +36,6 @@ def export(con, res, cfg, path):
             "next_scan": (res["now"] + timedelta(hours=cfg["scan_every_hours"])).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "timezone": cfg["timezone"], "channel": cfg["channel_name"],
             "videos": [row(r) for r in keep], "topics": res["topics"], "discovered": discovered, "scans": scans,
-            "latest_report": f"reports/{res['now'].strftime('%Y%m%d-%H%M')}.html"}
+            "latest_report": "reports/latest.html"}
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))

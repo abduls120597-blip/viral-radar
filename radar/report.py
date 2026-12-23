@@ -68,19 +68,22 @@ def build(res, ideas, cfg, pages_url=None):
     h = [f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
          f"<title>YouTube Viral Radar - {fmt_time(now, tz)}</title><style>{CSS}</style></head><body><div class='wrap'>",
          "<h1>📡 YOUTUBE VIRAL RADAR</h1>",
-         f"<div class='meta'>Scan date and time: {fmt_time(now, tz)}<br>Next scheduled scan: {fmt_time(nxt, tz)}<br>"
+         f"<div class='meta'>Scan date and time: {fmt_time(now, tz)}<br>Next report: {fmt_time(nxt, tz)}<br>"
          f"Videos checked: {len(res['rows'])} · API units used: {res['units']}</div>"]
     f = res.get("filtered") or {}
     if f.get("total"):
         why = ", ".join(f"{k} ({n})" for k, n in f["reasons"])
         h.append(f"<div class='meta' style='margin-top:6px'>🧹 Filtered out {f['total']} videos: {E(why)}</div>")
+    if f.get("below_minimums"):
+        h.append(f"<div class='meta'>📉 {f['below_minimums']} recent videos didn't reach {cfg.get('min_engagement', 0.035) * 100:.1f}% engagement "
+                 f"and {cfg.get('min_vph_short', 1500):,}/h (Shorts) or {cfg.get('min_vph_long', 1000):,}/h (long) views per hour</div>")
     if res["notes"]:
         h.append("<div class='card small'>⚠️ " + "<br>".join(E(n) for n in res["notes"]) + "</div>")
 
     # ---- top trending ----
     h.append("<h2>TOP TRENDING VIDEOS</h2>")
     if not picked:
-        h.append("<p class='meta'>Nothing new crossed the thresholds this scan. Everything already reported is still being tracked.</p>")
+        h.append("<p class='meta'>No new video met all the minimums today (US channel, last 72 hours, engagement and views per hour). Nothing was padded in.</p>")
     for i, r in enumerate(picked, 1):
         m = r["m"]
         vph = m["vph_recent"] if m["vph_recent"] is not None else m["vph_lifetime"]
@@ -136,7 +139,6 @@ def build(res, ideas, cfg, pages_url=None):
     h.append(lst("Accelerating", mv["accelerating"], lambda r: f"{r['m']['accel']:.1f}x faster, score {r['score']:.0f}"))
     h.append(lst("Slowing down", mv["slowing"], lambda r: f"{r['m']['accel']:.1f}x of previous pace"))
     h.append(lst("New entries", mv["new_entries"], lambda r: f"{r['cls']}, score {r['score']:.0f}"))
-    h.append(lst("Older videos picking up again", mv["comebacks"], lambda r: f"{age_text(r['age_h'])} old, {r['m']['accel']:.1f}x faster"))
 
     # ---- topics ----
     h.append("<h2>🧭 TOPICS ACROSS CHANNELS</h2>")
@@ -156,9 +158,9 @@ def telegram_summary(res, ideas, cfg, report_url):
     tz = cfg["timezone"]
     picked = res["picked"]
     lines = [f"📡 <b>YOUTUBE VIRAL RADAR</b>", f"{fmt_time(res['now'], tz)}",
-             f"Next scan: {fmt_time(res['now'] + timedelta(hours=cfg['scan_every_hours']), tz)}", ""]
+             f"Next report: {fmt_time(res['now'] + timedelta(hours=cfg['scan_every_hours']), tz)}", ""]
     if not picked:
-        lines.append("Nothing new crossed the thresholds this scan.")
+        lines.append("No new video met all the minimums today.")
     icon = {"BREAKING OUT": "🔴", "RISING": "🟠", "EMERGING": "🔵"}
     for i, r in enumerate(picked[:8], 1):
         m = r["m"]

@@ -1,7 +1,7 @@
 # YouTube Viral Radar: setup (about 20 minutes, one time only)
 
 The radar runs on **GitHub Actions**, GitHub's free cloud computers. It scans YouTube every 6 hours
-(reports arrive around 6am, 12 noon, 6pm and midnight Dubai time) even when your laptop is off, saves the history,
+(one report a day at about 6pm Dubai time, with silent number checks every 6 hours) even when your laptop is off, saves the history,
 updates your dashboard and sends the report to Telegram.
 
 What it costs: nothing, except an optional Anthropic API key for better ideas (see step 4).

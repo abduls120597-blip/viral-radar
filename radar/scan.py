@@ -1,5 +1,6 @@
 """One radar scan: collect -> measure -> score -> compare with history -> pick report items."""
 import json
+from collections import Counter
 import re
 import statistics
 from datetime import datetime, timedelta, timezone
@@ -9,7 +10,7 @@ from .youtube import QuotaBudgetExceeded, parse_duration
 
 GTA6_RE = re.compile(r"\bgta\s?(6|vi)\b|grand theft auto\s?(6|vi)\b|\bleonida\b|\blucia\b", re.I)
 BASELINE_MAX_AGE_DAYS = 7
-BASELINES_PER_SCAN = 40
+BASELINES_PER_SCAN = 120
 
 
 def iso(dt):
@@ -27,7 +28,21 @@ def to_int(x):
         return None
 
 
-def run(con, yt, cfg, now=None, log=print):
+def gate(r, m, cfg):
+    """Hard minimums: age, engagement and views per hour. Returns a reason to leave the video out, or None."""
+    if r["age_h"] > cfg.get("max_age_hours", 72):
+        return f"older than {cfg.get('max_age_hours', 72)}h"
+    eng = m["engagement"]
+    if eng is None or eng < cfg.get("min_engagement", 0.035):
+        return "engagement below minimum"
+    vph = m["vph_recent"] if m["vph_recent"] is not None else m["vph_lifetime"]
+    need = cfg.get("min_vph_short", 1500) if r["is_short"] else cfg.get("min_vph_long", 1000)
+    if vph < need:
+        return "views per hour below minimum"
+    return None
+
+
+def run(con, yt, cfg, now=None, log=print, track_only=False):
     now = now or datetime.now(timezone.utc)
     cur = con.execute("INSERT INTO scans(started_at,status) VALUES(?,?)", (iso(now), "running"))
     scan_id = cur.lastrowid
@@ -39,6 +54,8 @@ def run(con, yt, cfg, now=None, log=print):
     items = {}        # video_id -> API item
     after = iso(now - timedelta(hours=cfg["search_window_hours"]))
     try:
+        if track_only:
+            raise StopIteration  # silent check: only re-read videos we already know
         for ch in cfg.get("trending_charts", []):
             for it in yt.trending(ch["region"], ch.get("category")):
                 items[it["id"]] = it
@@ -55,14 +72,21 @@ def run(con, yt, cfg, now=None, log=print):
             except Exception as e:  # one bad search must not kill the scan
                 notes.append(f"search '{s['q']}' failed: {e}")
                 log(notes[-1])
+    except StopIteration:
+        pass
     except QuotaBudgetExceeded as e:
         notes.append(f"stopped searching early: {e}")
         log(notes[-1])
 
     # videos we are still tracking from earlier scans
+    # only keep re-checking videos that could still make a report: recent, decent score, and not
+    # ruled out for good (wrong country, fake views, spam). Keeps tracking cheap on quota.
     cutoff = iso(now - timedelta(days=cfg["track_days"]))
-    tracked = [r["id"] for r in con.execute("SELECT id FROM videos WHERE first_seen >= ?", (cutoff,))]
-    # plus anything that was reported recently (catches comebacks of older videos)
+    tracked = [r["video_id"] for r in con.execute(
+        """SELECT video_id, MAX(score) sc FROM snapshots WHERE taken_at >= ?
+           AND (reason NOT LIKE 'Left out:%' OR reason LIKE 'Left out: engagement%' OR reason LIKE 'Left out: views per hour%')
+           GROUP BY video_id HAVING sc >= 35 ORDER BY sc DESC LIMIT ?""",
+        (cutoff, cfg.get("max_tracked", 2500)))]
     tracked += [r["video_id"] for r in con.execute("SELECT video_id FROM reported WHERE last_reported >= ?", (cutoff,))]
     for vid in tracked:
         sources.setdefault(vid, (None, None))
@@ -143,7 +167,7 @@ def run(con, yt, cfg, now=None, log=print):
     done = 0
     stale = iso(now - timedelta(days=BASELINE_MAX_AGE_DAYS))
     for r in rows:
-        if done >= BASELINES_PER_SCAN:
+        if track_only or done >= BASELINES_PER_SCAN:
             break
         if r["excluded"] or not r["uploads"] or (r["baseline_at"] and r["baseline_at"] >= stale):
             continue
@@ -177,6 +201,8 @@ def run(con, yt, cfg, now=None, log=print):
         m = scoring.metrics(r)
         r["m"] = m
         r["score"], r["parts"] = scoring.score(r, m)
+        if not r["excluded"]:
+            r["excluded"] = gate(r, m, cfg)
         r["cls"] = None if r["excluded"] else scoring.classify(r, m, r["score"])
         r["reason"] = ("Left out: " + r["excluded"]) if r["excluded"] else scoring.reason(r, m, r["cls"])
         con.execute("""INSERT OR REPLACE INTO snapshots(video_id,scan_id,taken_at,views,likes,comments,score,class,reason,
@@ -210,7 +236,7 @@ def run(con, yt, cfg, now=None, log=print):
 
     # ---------- 8. choose what goes in the report ----------
     fresh = []
-    for r in sorted([r for r in rows if r["cls"]], key=lambda r: -r["score"]):
+    for r in sorted([r for r in rows if r["cls"] and not track_only], key=lambda r: -r["score"]):
         r["again"] = None
         if con.execute("SELECT 1 FROM reported WHERE video_id=?", (r["id"],)).fetchone():
             continue  # never send the same video twice; it stays on the dashboard
@@ -236,14 +262,14 @@ def run(con, yt, cfg, now=None, log=print):
                        times=reported.times+1""",
                     (r["id"], iso(now), iso(now), r["cls"], r["score"], vph))
 
-    excluded = [r for r in rows if r["excluded"]]
-    from collections import Counter
+    excluded = [r for r in rows if r["excluded"] and not r["excluded"].startswith(("older than", "engagement below", "views per hour below"))]
+    below = Counter(r["excluded"] for r in rows if r["excluded"] and r["excluded"].startswith(("engagement below", "views per hour below")))
     why = Counter(r["excluded"].split(" for ")[0] if r["excluded"].startswith("only") else
                   ("channel based outside the US" if r["excluded"].startswith("channel based") else
                    ("non-English language" if r["excluded"].startswith("language") else r["excluded"]))
                   for r in excluded)
-    filtered = {"total": len(excluded), "reasons": why.most_common(6)}
-    status = "ok" if not notes else "ok with warnings"
+    filtered = {"total": len(excluded), "reasons": why.most_common(6), "below_minimums": sum(below.values())}
+    status = ("tracked" if track_only else "ok") + ("" if not notes else " with warnings")
     con.execute("UPDATE scans SET finished_at=?, status=?, units_used=?, videos_checked=?, notes=? WHERE id=?",
                 (iso(datetime.now(timezone.utc)), status, yt.units, len(rows), json.dumps(notes), scan_id))
     con.commit()

@@ -2,16 +2,15 @@ name: Viral Radar scan
 
 on:
   schedule:
-    # Times are UTC: 05:15, 11:15, 17:15 and 23:15 Dubai time on paper.
-    # GitHub has been starting these runs about 40 minutes late, so reports land around
-    # 6am, 12 noon, 6pm and midnight.
-    - cron: "15 1,7,13,19 * * *"
+    # Times are UTC. GitHub usually starts scheduled runs 30-45 minutes late.
+    - cron: "15 13 * * *"      # daily scan + report: 17:15 Dubai on paper, lands about 6pm
+    - cron: "15 1,7,19 * * *"  # silent tracking checks (no message), every 6 hours in between
   workflow_dispatch:      # adds a "Run workflow" button
     inputs:
       mode:
-        description: "scan = full scan (uses YouTube quota); telegram-test = just re-send the latest report"
+        description: "scan = full scan + report (uses most of the day's quota); track = silent number refresh; telegram-test = re-send the latest report"
         type: choice
-        options: [scan, telegram-test]
+        options: [scan, track, telegram-test]
         default: scan
 
 permissions:
@@ -46,7 +45,7 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
           PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
-          RADAR_MODE: ${{ github.event.inputs.mode || 'scan' }}
+          RADAR_MODE: ${{ github.event.inputs.mode || (github.event.schedule == '15 13 * * *' && 'scan' || 'track') }}
         run: python run.py
 
       - name: Save history and dashboard
@@ -68,5 +67,5 @@ jobs:
           if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
             curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
               --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
-              --data-urlencode "text=⚠️ Viral Radar scan failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. The next scan will try again in 6 hours."
+              --data-urlencode "text=⚠️ Viral Radar run failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. It will try again at the next scheduled run."
           fi

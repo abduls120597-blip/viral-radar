@@ -1,35 +1,112 @@
 # YouTube Viral Radar - settings
-# Edit this file to change what gets searched. Every search costs 100 API units;
-# the free daily quota is 10,000 units, and the radar runs 4 times a day.
-# Keep the number of searches at or below 18 to stay safely inside the quota.
+#
+# How it runs:
+#   - one big scan + report every day at about 6pm Dubai time (uses nearly all of YouTube's daily quota)
+#   - a quick silent check every 6 hours that only re-reads the numbers of videos already found,
+#     so the daily report knows what is speeding up (no message is sent for these)
+#
+# Every search costs 100 API units. The free daily quota is 10,000 units.
+# Keep the searches at 80 or fewer.
 
 channel_name: "GTA Rampage"
 timezone: "Asia/Dubai"
-scan_every_hours: 6
+scan_every_hours: 24            # time between reports (used for "next report" in the message)
 
-# How far back each search looks for new uploads (hours)
+# Only videos uploaded in the last 72 hours are searched for and reported
 search_window_hours: 72
+max_age_hours: 72
 
-# Searches. "group" is used by the dashboard filters: gta6 | gaming | general
+# ---- Minimum numbers for a video to be reported ----
+# A video must pass BOTH: engagement (likes + comments / views) and views per hour.
+min_engagement: 0.035           # 3.5%
+min_vph_short: 1500             # Shorts (3 min or under): 1,500+ views per hour
+min_vph_long: 1000              # longer videos: 1,000+ views per hour
+
+# Searches. "group" is used for the report mix and dashboard filters: gta6 | gaming | general
+# duration: short = under 4 min, medium = 4-20 min, any = everything
 searches:
-  - { q: "GTA 6",                          group: gta6,    duration: short }
-  - { q: "GTA 6",                          group: gta6,    duration: medium }
-  - { q: "GTA 6 easter egg",               group: gta6,    duration: any }
-  - { q: "GTA 6 secret",                   group: gta6,    duration: any }
-  - { q: "GTA 6 hidden mechanic",          group: gta6,    duration: any }
-  - { q: "GTA 6 NPC funny",                group: gta6,    duration: any }
-  - { q: "GTA 6 vs GTA 5",                 group: gta6,    duration: any }
-  - { q: "GTA 6 rare car",                 group: gta6,    duration: any }
-  - { q: "GTA 6 rare outfit clothing",     group: gta6,    duration: any }
-  - { q: "GTA 6 challenge",                group: gta6,    duration: any }
-  - { q: "GTA 6 what happens if",          group: gta6,    duration: any }
-  - { q: "GTA 6 Lucia Jason",              group: gta6,    duration: any }
-  - { q: "gaming easter egg",              group: gaming,  duration: short }
-  - { q: "game physics comparison",        group: gaming,  duration: short }
-  - { q: "what happens if you game",       group: gaming,  duration: short }
-  - { q: "red dead redemption 2 secret",   group: gaming,  duration: any }
+  # --- GTA 6: broad ---
+  - { q: "GTA 6",                                 group: gta6,   duration: short }
+  - { q: "GTA 6",                                 group: gta6,   duration: medium }
+  - { q: "GTA 6",                                 group: gta6,   duration: long }
+  - { q: "GTA VI",                                group: gta6,   duration: short }
+  - { q: "GTA 6 gameplay",                        group: gta6,   duration: any }
+  - { q: "GTA 6 shorts",                          group: gta6,   duration: short }
+  - { q: "GTA 6 funny",                           group: gta6,   duration: any }
+  - { q: "GTA 6 funny moments",                   group: gta6,   duration: medium }
+  # --- GTA 6: secrets, easter eggs, hidden stuff ---
+  - { q: "GTA 6 easter egg",                      group: gta6,   duration: any }
+  - { q: "GTA 6 easter eggs",                     group: gta6,   duration: medium }
+  - { q: "GTA 6 secret",                          group: gta6,   duration: any }
+  - { q: "GTA 6 secrets you missed",              group: gta6,   duration: any }
+  - { q: "GTA 6 hidden",                          group: gta6,   duration: any }
+  - { q: "GTA 6 hidden details",                  group: gta6,   duration: any }
+  - { q: "GTA 6 hidden mechanic",                 group: gta6,   duration: any }
+  - { q: "GTA 6 small details",                   group: gta6,   duration: any }
+  - { q: "GTA 6 attention to detail",             group: gta6,   duration: any }
+  - { q: "GTA 6 Rockstar thought of this",        group: gta6,   duration: any }
+  - { q: "GTA 6 mystery",                         group: gta6,   duration: any }
+  - { q: "GTA 6 Bigfoot",                         group: gta6,   duration: any }
+  - { q: "GTA 6 UFO alien",                       group: gta6,   duration: any }
+  - { q: "GTA 6 ghost",                           group: gta6,   duration: any }
+  - { q: "GTA 6 reference GTA 5",                 group: gta6,   duration: any }
+  # --- GTA 6: NPCs and reactions ---
+  - { q: "GTA 6 NPC",                             group: gta6,   duration: any }
+  - { q: "GTA 6 NPC reaction",                    group: gta6,   duration: any }
+  - { q: "GTA 6 NPCs react",                      group: gta6,   duration: any }
+  - { q: "GTA 6 police reaction",                 group: gta6,   duration: any }
+  - { q: "GTA 6 cops",                            group: gta6,   duration: any }
+  - { q: "GTA 6 wanted level",                    group: gta6,   duration: any }
+  # --- GTA 6: experiments and challenges ---
+  - { q: "GTA 6 what happens if",                 group: gta6,   duration: any }
+  - { q: "GTA 6 what happens when",               group: gta6,   duration: any }
+  - { q: "GTA 6 experiment",                      group: gta6,   duration: any }
+  - { q: "GTA 6 challenge",                       group: gta6,   duration: any }
+  - { q: "GTA 6 I tried",                         group: gta6,   duration: any }
+  - { q: "GTA 6 test",                            group: gta6,   duration: any }
+  - { q: "GTA 6 glitch",                          group: gta6,   duration: any }
+  - { q: "GTA 6 physics",                         group: gta6,   duration: any }
+  - { q: "GTA 6 vs GTA 5",                        group: gta6,   duration: any }
+  - { q: "GTA 6 vs real life",                    group: gta6,   duration: any }
+  - { q: "GTA 6 comparison",                      group: gta6,   duration: any }
+  # --- GTA 6: items, cars, clothes, money ---
+  - { q: "GTA 6 rare car",                        group: gta6,   duration: any }
+  - { q: "GTA 6 rare vehicle location",           group: gta6,   duration: any }
+  - { q: "GTA 6 best car",                        group: gta6,   duration: any }
+  - { q: "GTA 6 rare outfit",                     group: gta6,   duration: any }
+  - { q: "GTA 6 clothing",                        group: gta6,   duration: any }
+  - { q: "GTA 6 rare item",                       group: gta6,   duration: any }
+  - { q: "GTA 6 weapon location",                 group: gta6,   duration: any }
+  - { q: "GTA 6 money",                           group: gta6,   duration: any }
+  - { q: "GTA 6 robbery",                         group: gta6,   duration: any }
+  - { q: "GTA 6 heist",                           group: gta6,   duration: any }
+  - { q: "GTA 6 tips",                            group: gta6,   duration: any }
+  - { q: "GTA 6 things you didn't know",          group: gta6,   duration: any }
+  # --- GTA 6: characters and story ---
+  - { q: "GTA 6 Lucia",                           group: gta6,   duration: any }
+  - { q: "GTA 6 Jason",                           group: gta6,   duration: any }
+  - { q: "GTA 6 Lucia vs Jason",                  group: gta6,   duration: any }
+  - { q: "GTA 6 character",                       group: gta6,   duration: any }
+  - { q: "GTA 6 ending",                          group: gta6,   duration: any }
+  - { q: "GTA 6 side mission",                    group: gta6,   duration: any }
+  - { q: "GTA 6 Vice City",                       group: gta6,   duration: any }
+  - { q: "GTA 6 Leonida",                         group: gta6,   duration: any }
+  - { q: "GTA 6 animals",                         group: gta6,   duration: any }
+  - { q: "GTA 6 alligator",                       group: gta6,   duration: any }
+  # --- other games (formats to borrow) ---
+  - { q: "gaming easter egg",                     group: gaming, duration: short }
+  - { q: "game secrets you missed",               group: gaming, duration: any }
+  - { q: "game physics comparison",               group: gaming, duration: short }
+  - { q: "what happens if you game",              group: gaming, duration: short }
+  - { q: "NPC reaction game",                     group: gaming, duration: short }
+  - { q: "Red Dead Redemption 2 secret",          group: gaming, duration: any }
+  - { q: "Red Dead Redemption 2 details",         group: gaming, duration: any }
+  - { q: "GTA 5 secret",                          group: gaming, duration: any }
+  - { q: "Cyberpunk 2077 secret",                 group: gaming, duration: any }
+  - { q: "rare item only way to get",             group: gaming, duration: any }
+  - { q: "developers thought of everything",      group: gaming, duration: any }
 
-# Free (1 unit) trending charts, also checked every scan
+# Free (1 unit) trending charts, checked in the daily scan
 trending_charts:
   - { region: "US", category: 20, group: gaming }   # US Gaming chart
   - { region: "US", category: 24, group: general }  # US Entertainment chart (format ideas)
@@ -47,18 +124,19 @@ quality:
   max_hashtags: 6              # titles with this many hashtags are treated as spam
   skip_edits: true             # skip "GTA 6 edit", "status" and "sigma" style videos
 
-# Videos are tracked for this many days after they are first found
-track_days: 10
+# Videos are tracked (silently re-checked every 6 hours) for this many days after they are found
+track_days: 4
+max_tracked: 2500                # at most this many videos re-checked per run (50 per unit)
 
-# How many opportunities each report contains, and how they're shared out
+# How many videos each report contains, and how they're shared out
 report_size: 12
-report_mix:          # filled in this order; unused slots go to GTA 6 first, then other gaming
+report_mix:          # filled in this order; spare slots go to GTA 6 first, then other gaming
   gta6: 8
   gaming: 3
-  general: 1         # one non-gaming viral format per report, for ideas
+  general: 1         # at most one non-gaming viral format per report, for ideas
 
-# Never use more than this many API units in one scan
-max_units_per_scan: 2300
-# YouTube's free daily quota is 10,000 units; keep a little spare
-daily_quota: 9500
-schedule_utc_hours: [1, 7, 13, 19]   # must match the cron line in .github/workflows/radar.yml
+# ---- Quota ----
+max_units_per_scan: 9000       # the daily scan
+daily_quota: 9600              # YouTube's free quota is 10,000 units; keep a little spare
+tracking_reserve: 300          # kept back each day for the silent 6-hourly checks
+schedule_utc_hours: [13]       # daily scan hour in UTC; must match the first cron line in the workflow
