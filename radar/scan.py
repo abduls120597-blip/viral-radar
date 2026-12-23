@@ -44,6 +44,9 @@ def run(con, yt, cfg, now=None, log=print):
                 items[it["id"]] = it
                 sources.setdefault(it["id"], (ch["group"], f"trending {ch['region']}"))
         for s in cfg["searches"]:
+            if yt.units + 100 > yt.max_units - 150:  # keep ~150 units for video, channel and baseline lookups
+                notes.append(f"quota share reached: ran {cfg['searches'].index(s)} of {len(cfg['searches'])} searches")
+                break
             try:
                 for vid in yt.search(s["q"], after, s.get("duration", "any")):
                     sources.setdefault(vid, (s["group"], f"search: {s['q']}"))
